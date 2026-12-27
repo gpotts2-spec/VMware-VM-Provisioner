@@ -1,0 +1,6 @@
+{
+  "isoDirectory": "D:\\ISO images",
+  "vmDirectory": "D:\\VMimages",
+  "defaultISO": "ubuntu-24.04.5-live-server-amd64.iso",
+  "workstationDirectory": "C:\\Program Files\\VMware\\VMware Workstation"
+}

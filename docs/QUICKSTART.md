@@ -1,6 +1,6 @@
 # Interactive Walkthrough
 
-Run the Python version with `python provision_vm.py` from the `Python/` folder. Run the Go version with `go run .` from `Go/`. Both ask the same questions.
+Run the Python version with `python provision_vm.py` from the `Python/` folder. Run the Go version with `go run .` from `Go/`. Both read the shared `config.json` in the project root and ask the same questions.
 
 The current ISO folder contains several Ubuntu images. The default ISO appears with a marker. The selection number can change as files are added or removed.
 
@@ -12,17 +12,17 @@ Available ISO files in D:\ISO images
   ...
 Select an ISO by number [3]:
 VM name [Ubuntu-24.04.5-Server]:
-Memory in MB: 4096
-Virtual disk size in GB: 40
+Memory in GB [6]:
+Virtual disk size in GB [20]:
 ```
 
-Pressing Enter at the ISO prompt selects the default image. Pressing Enter at the VM name prompt uses the suggested name. Memory and disk size are required because no values were specified.
+Pressing Enter at the ISO prompt selects the default image. Pressing Enter at the VM name prompt uses the suggested name. The size prompts default to 6 GB of memory and 20 GB of virtual disk.
 
-This example creates the VM folder at `D:\VMimages\Ubuntu-24.04.5-Server`. It uses two virtual CPUs, NAT networking, and a single growable virtual disk capped at the requested size. The destination folder must not already exist.
+This example creates the VM folder at `D:\VMimages\Ubuntu-24.04.5-Server`. It uses two virtual CPUs, NAT networking, and a single growable 20 GB virtual disk. The destination folder must not already exist.
 
 ## How the settings map
 
-- `memsize` stores the requested memory in MB.
+- `memsize` stores memory in MB, so the default 6 GB becomes 6144 MB.
 - `scsi0:0.fileName` points to the newly created virtual disk.
 - `sata0:1.fileName` points to the selected ISO and `startConnected` attaches it at startup.
 - `bios.bootOrder` puts the CD-ROM before the empty disk for installation startup.

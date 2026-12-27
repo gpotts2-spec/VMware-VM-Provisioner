@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,13 +17,17 @@ import (
 )
 
 const (
-	isoDirectory         = `D:\ISO images`
-	vmDirectory          = `D:\VMimages`
-	defaultISO           = "ubuntu-24.04.5-live-server-amd64.iso"
-	workstationDirectory = `C:\Program Files\VMware\VMware Workstation`
+	configFileName = "config.json"
 )
 
 var invalidVMName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+type provisionerConfig struct {
+	ISODirectory         string `json:"isoDirectory"`
+	VMDirectory          string `json:"vmDirectory"`
+	DefaultISO           string `json:"defaultISO"`
+	WorkstationDirectory string `json:"workstationDirectory"`
+}
 
 func main() {
 	if err := run(os.Stdin, os.Stdout); err != nil {
@@ -32,17 +37,21 @@ func main() {
 }
 
 func run(input io.Reader, output io.Writer) error {
-	diskTool, err := locateTool("vmware-vdiskmanager.exe")
+	config, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	vmrun, err := locateTool("vmrun.exe")
+	diskTool, err := locateTool("vmware-vdiskmanager.exe", config.WorkstationDirectory)
+	if err != nil {
+		return err
+	}
+	vmrun, err := locateTool("vmrun.exe", config.WorkstationDirectory)
 	if err != nil {
 		return err
 	}
 
 	reader := bufio.NewReader(input)
-	isoPath, err := selectISO(isoDirectory, reader, output)
+	isoPath, err := selectISO(config.ISODirectory, config.DefaultISO, reader, output)
 	if err != nil {
 		return err
 	}
@@ -61,24 +70,70 @@ func run(input io.Reader, output io.Writer) error {
 		return err
 	}
 
-	memoryMB, err := promptPositiveInteger(reader, output, "Memory in MB")
+	memoryGB, err := promptPositiveInteger(reader, output, "Memory in GB", 6)
 	if err != nil {
 		return err
 	}
-	if memoryMB < 512 {
-		return errors.New("memory must be at least 512 MB")
-	}
-	diskGB, err := promptPositiveInteger(reader, output, "Virtual disk size in GB")
+	memoryMB := memoryGBToMB(memoryGB)
+	diskGB, err := promptPositiveInteger(reader, output, "Virtual disk size in GB", 20)
 	if err != nil {
 		return err
 	}
 
-	vmxPath, err := createVM(vmName, memoryMB, diskGB, isoPath, vmDirectory, diskTool, vmrun)
+	vmxPath, err := createVM(vmName, memoryMB, diskGB, isoPath, config.VMDirectory, diskTool, vmrun)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(output, "VM created and started. Configuration: %s\n", vmxPath)
 	return nil
+}
+
+func loadConfig() (provisionerConfig, error) {
+	if path := os.Getenv("VM_PROVISIONER_CONFIG"); path != "" {
+		return readConfig(path)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return provisionerConfig{}, fmt.Errorf("find config.json: %w", err)
+	}
+	candidates := []string{
+		filepath.Join(cwd, configFileName),
+		filepath.Join(cwd, "..", configFileName),
+	}
+	for _, path := range candidates {
+		if info, statErr := os.Stat(path); statErr == nil && !info.IsDir() {
+			return readConfig(path)
+		}
+	}
+	return provisionerConfig{}, fmt.Errorf("config.json not found in %s or its parent; set VM_PROVISIONER_CONFIG to a config file path", cwd)
+}
+
+func readConfig(path string) (provisionerConfig, error) {
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return provisionerConfig{}, fmt.Errorf("read config file %s: %w", path, err)
+	}
+	var config provisionerConfig
+	if err := json.Unmarshal(contents, &config); err != nil {
+		return provisionerConfig{}, fmt.Errorf("parse config file %s: %w", path, err)
+	}
+	missing := make([]string, 0, 4)
+	if strings.TrimSpace(config.ISODirectory) == "" {
+		missing = append(missing, "isoDirectory")
+	}
+	if strings.TrimSpace(config.VMDirectory) == "" {
+		missing = append(missing, "vmDirectory")
+	}
+	if strings.TrimSpace(config.DefaultISO) == "" {
+		missing = append(missing, "defaultISO")
+	}
+	if strings.TrimSpace(config.WorkstationDirectory) == "" {
+		missing = append(missing, "workstationDirectory")
+	}
+	if len(missing) > 0 {
+		return provisionerConfig{}, fmt.Errorf("config file needs non-empty values for: %s", strings.Join(missing, ", "))
+	}
+	return config, nil
 }
 
 func readAnswer(reader *bufio.Reader) (string, error) {
@@ -92,12 +147,19 @@ func readAnswer(reader *bufio.Reader) (string, error) {
 	return strings.TrimSpace(answer), nil
 }
 
-func promptPositiveInteger(reader *bufio.Reader, output io.Writer, label string) (int, error) {
+func promptPositiveInteger(reader *bufio.Reader, output io.Writer, label string, defaultValue int) (int, error) {
 	for {
-		fmt.Fprintf(output, "%s: ", label)
+		if defaultValue > 0 {
+			fmt.Fprintf(output, "%s [%d]: ", label, defaultValue)
+		} else {
+			fmt.Fprintf(output, "%s: ", label)
+		}
 		answer, err := readAnswer(reader)
 		if err != nil {
 			return 0, fmt.Errorf("read %s: %w", label, err)
+		}
+		if answer == "" && defaultValue > 0 {
+			return defaultValue, nil
 		}
 		value, parseErr := strconv.Atoi(answer)
 		if parseErr == nil && value > 0 {
@@ -107,7 +169,11 @@ func promptPositiveInteger(reader *bufio.Reader, output io.Writer, label string)
 	}
 }
 
-func selectISO(directory string, reader *bufio.Reader, output io.Writer) (string, error) {
+func memoryGBToMB(memoryGB int) int {
+	return memoryGB * 1024
+}
+
+func selectISO(directory, defaultISO string, reader *bufio.Reader, output io.Writer) (string, error) {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return "", fmt.Errorf("read ISO directory %s: %w", directory, err)
@@ -223,19 +289,15 @@ func buildVMX(vmName string, memoryMB int, diskName, isoPath string) string {
 	return builder.String()
 }
 
-func locateTool(name string) (string, error) {
-	directory := os.Getenv("VMWARE_WORKSTATION_DIR")
-	if directory == "" {
-		directory = workstationDirectory
-	}
-	candidate := filepath.Join(directory, name)
+func locateTool(name, workstationDirectory string) (string, error) {
+	candidate := filepath.Join(workstationDirectory, name)
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 		return candidate, nil
 	}
 	if path, err := exec.LookPath(name); err == nil {
 		return path, nil
 	}
-	return "", fmt.Errorf("cannot find %s; install VMware Workstation Pro or set VMWARE_WORKSTATION_DIR", name)
+	return "", fmt.Errorf("cannot find %s in %s or on PATH; check workstationDirectory in config.json", name, workstationDirectory)
 }
 
 func createVM(vmName string, memoryMB, diskGB int, isoPath, root, diskTool, vmrun string) (string, error) {

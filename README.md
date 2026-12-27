@@ -4,7 +4,11 @@ A learning project that provisions an equivalent Ubuntu virtual machine from Win
 
 ## Project status
 
-Workstation Pro 26.0.1 is installed on this host. The interactive scripts will list ISO files from `D:\ISO images`, default to `ubuntu-24.04.5-live-server-amd64.iso`, and place new VM folders under `D:\VMimages`.
+Workstation Pro 26.0.1 is installed on this host. The interactive scripts will list ISO files from `D:\ISO images`, default to `ubuntu-24.04.5-live-server-amd64.iso`, use 6 GB of memory and a 20 GB disk as defaults, and place new VM folders under `D:\VMimages`.
+
+Both implementations read the shared settings from [`config.json`](config.json). Edit its four fields to match another Windows system.
+
+See the [configuration guide](docs/CONFIGURATION.md) for what each field controls.
 
 ## Layout
 

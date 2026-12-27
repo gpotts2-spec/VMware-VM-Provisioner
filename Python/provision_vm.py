@@ -1,19 +1,50 @@
+#!/usr/bin/env python3
 """Create and start an Ubuntu VM with VMware Workstation Pro on Windows."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-ISO_DIRECTORY = Path(r"D:\ISO images")
-VM_DIRECTORY = Path(r"D:\VMimages")
-DEFAULT_ISO = "ubuntu-24.04.5-live-server-amd64.iso"
-WORKSTATION_DIRECTORY = Path(r"C:\Program Files\VMware\VMware Workstation")
+CONFIG_PATH = Path(__file__).resolve().parents[1] / "config.json"
+
+
+@dataclass(frozen=True)
+class ProvisionerConfig:
+    iso_directory: Path
+    vm_directory: Path
+    default_iso: str
+    workstation_directory: Path
+
+
+def load_config(path: Path | None = None) -> ProvisionerConfig:
+    if path is None:
+        configured_path = os.environ.get("VM_PROVISIONER_CONFIG")
+        path = Path(configured_path) if configured_path else CONFIG_PATH
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise FileNotFoundError(f"Config file not found: {path}") from error
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Invalid JSON in config file {path}: {error}") from error
+
+    required = ("isoDirectory", "vmDirectory", "defaultISO", "workstationDirectory")
+    missing = [key for key in required if not isinstance(data.get(key), str) or not data[key].strip()]
+    if missing:
+        raise ValueError(f"Config file needs non-empty string values for: {', '.join(missing)}")
+    return ProvisionerConfig(
+        iso_directory=Path(data["isoDirectory"]),
+        vm_directory=Path(data["vmDirectory"]),
+        default_iso=data["defaultISO"],
+        workstation_directory=Path(data["workstationDirectory"]),
+    )
 
 
 def default_vm_name(iso_path: Path) -> str:
@@ -35,6 +66,7 @@ def safe_vm_name(value: str) -> str:
 
 def select_iso(
     iso_directory: Path,
+    default_iso: str,
     input_stream: TextIO,
     output_stream: TextIO,
 ) -> Path:
@@ -49,7 +81,7 @@ def select_iso(
         raise FileNotFoundError(f"No .iso files found in {iso_directory}")
 
     default_index = next(
-        (index for index, path in enumerate(available) if path.name.casefold() == DEFAULT_ISO.casefold()),
+        (index for index, path in enumerate(available) if path.name.casefold() == default_iso.casefold()),
         None,
     )
     print(f"Available ISO files in {iso_directory}", file=output_stream)
@@ -72,12 +104,20 @@ def select_iso(
         print("Enter one of the listed numbers.", file=output_stream)
 
 
-def prompt_positive_integer(label: str, input_stream: TextIO, output_stream: TextIO) -> int:
+def prompt_positive_integer(
+    label: str,
+    input_stream: TextIO,
+    output_stream: TextIO,
+    default: int | None = None,
+) -> int:
     while True:
-        print(f"{label}: ", end="", file=output_stream, flush=True)
+        suffix = f" [{default}]" if default is not None else ""
+        print(f"{label}{suffix}: ", end="", file=output_stream, flush=True)
         answer = input_stream.readline()
         if answer == "":
             raise ValueError(f"No value was provided for {label}.")
+        if not answer.strip() and default is not None:
+            return default
         try:
             value = int(answer.strip())
         except ValueError:
@@ -85,6 +125,10 @@ def prompt_positive_integer(label: str, input_stream: TextIO, output_stream: Tex
         if value > 0:
             return value
         print("Enter a positive whole number.", file=output_stream)
+
+
+def memory_gb_to_mb(memory_gb: int) -> int:
+    return memory_gb * 1024
 
 
 def build_vmx(vm_name: str, memory_mb: int, disk_name: str, iso_path: Path) -> str:
@@ -114,16 +158,15 @@ def build_vmx(vm_name: str, memory_mb: int, disk_name: str, iso_path: Path) -> s
     return "".join(f'{key} = "{value}"\n' for key, value in values)
 
 
-def locate_tool(name: str) -> Path:
-    override = Path(os.environ.get("VMWARE_WORKSTATION_DIR", str(WORKSTATION_DIRECTORY)))
-    candidate = override / name
+def locate_tool(name: str, workstation_directory: Path) -> Path:
+    candidate = workstation_directory / name
     if candidate.is_file():
         return candidate
     on_path = shutil.which(name)
     if on_path:
         return Path(on_path)
     raise FileNotFoundError(
-        f"Cannot find {name}. Install VMware Workstation Pro or set VMWARE_WORKSTATION_DIR."
+        f"Cannot find {name} in {workstation_directory} or on PATH. Check workstationDirectory in config.json."
     )
 
 
@@ -157,9 +200,10 @@ def create_vm(
 
 def main() -> int:
     try:
-        disk_tool = locate_tool("vmware-vdiskmanager.exe")
-        vmrun = locate_tool("vmrun.exe")
-        iso_path = select_iso(ISO_DIRECTORY, sys.stdin, sys.stdout)
+        config = load_config()
+        disk_tool = locate_tool("vmware-vdiskmanager.exe", config.workstation_directory)
+        vmrun = locate_tool("vmrun.exe", config.workstation_directory)
+        iso_path = select_iso(config.iso_directory, config.default_iso, sys.stdin, sys.stdout)
 
         suggested_name = default_vm_name(iso_path)
         print(f"VM name [{suggested_name}]: ", end="", flush=True)
@@ -167,12 +211,11 @@ def main() -> int:
         if answer == "":
             raise ValueError("No VM name was provided.")
         vm_name = safe_vm_name(answer.strip() or suggested_name)
-        memory_mb = prompt_positive_integer("Memory in MB", sys.stdin, sys.stdout)
-        if memory_mb < 512:
-            raise ValueError("Memory must be at least 512 MB.")
-        disk_gb = prompt_positive_integer("Virtual disk size in GB", sys.stdin, sys.stdout)
+        memory_gb = prompt_positive_integer("Memory in GB", sys.stdin, sys.stdout, default=6)
+        memory_mb = memory_gb_to_mb(memory_gb)
+        disk_gb = prompt_positive_integer("Virtual disk size in GB", sys.stdin, sys.stdout, default=20)
 
-        vmx_path = create_vm(vm_name, memory_mb, disk_gb, iso_path, VM_DIRECTORY, disk_tool, vmrun)
+        vmx_path = create_vm(vm_name, memory_mb, disk_gb, iso_path, config.vm_directory, disk_tool, vmrun)
         print(f"VM created and started. Configuration: {vmx_path}")
         return 0
     except (OSError, ValueError, RuntimeError) as error:
@@ -182,3 +225,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
