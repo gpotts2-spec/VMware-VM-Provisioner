@@ -20,6 +20,16 @@ See the [interactive walkthrough](docs/QUICKSTART.md) for a sample run and the g
 
 Both implementations should accept the same inputs and produce equivalent results so their code can be compared side by side.
 
+## Optional utilities
+
+The provisioning scripts print the first adapter's MAC when it is recorded in the VM's `.vmx` file. VMware may write it after the script finishes.
+
+To read it later, run `python .\Python\show_vm_mac.py "D:\VMimages\YourVM"` from the project root. The folder must contain exactly one `.vmx` file. This utility only reads the file.
+
+The Python `next_address.next_address(used)` and Go `nextaddress.NextAddress(used, subnet)` helpers select the address after the highest supplied IPv4 address. Both default to `192.168.221.0/24` when the subnet is omitted in Python or empty in Go. They do not check actual address availability or modify DHCP settings.
+
+The optional utilities are untested. Use them at your own risk and verify results manually before use.
+
 ## Next step
 
 Run both scripts with the same values, compare the generated VM configuration, and validate a small VM.

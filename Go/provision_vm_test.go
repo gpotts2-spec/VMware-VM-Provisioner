@@ -9,6 +9,26 @@ import (
 	"testing"
 )
 
+func TestReadVMMAC(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sample.vmx")
+	for _, tc := range []struct{ contents, want string }{
+		{`ethernet0.generatedAddress = "00:0c:29:12:34:56"`, "00:0c:29:12:34:56"},
+		{`ethernet0.address = "00:50:56:12:34:56"`, "00:50:56:12:34:56"},
+		{`ethernet0.generatedAddress = "invalid"`, ""},
+		{`displayName = "sample"`, ""},
+	} {
+		if err := os.WriteFile(path, []byte(tc.contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := readVMMAC(path); got != tc.want {
+			t.Errorf("readVMMAC(%q) = %q, want %q", tc.contents, got, tc.want)
+		}
+	}
+	if got := readVMMAC(path + ".missing"); got != "" {
+		t.Errorf("missing file: got %q, want empty", got)
+	}
+}
+
 func TestDefaultVMName(t *testing.T) {
 	got := defaultVMName(filepath.Join(`D:\ISO images`, "ubuntu-24.04.5-live-server-amd64.iso"))
 	if got != "Ubuntu-24.04.5-Server" {

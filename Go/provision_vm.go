@@ -85,7 +85,26 @@ func run(input io.Reader, output io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(output, "VM created and started. Configuration: %s\n", vmxPath)
+	if mac := readVMMAC(vmxPath); mac != "" {
+		fmt.Fprintf(output, "MAC address: %s\n", mac)
+	} else {
+		fmt.Fprintln(output, "MAC address: Unavailable in VM configuration")
+	}
 	return nil
+}
+
+func readVMMAC(vmxPath string) string {
+	contents, err := os.ReadFile(vmxPath)
+	if err != nil {
+		return ""
+	}
+	for _, key := range []string{"ethernet0.address", "ethernet0.generatedAddress"} {
+		pattern := regexp.MustCompile(`(?im)^\s*` + regexp.QuoteMeta(key) + `\s*=\s*"([0-9a-f]{2}(?::[0-9a-f]{2}){5})"`)
+		if match := pattern.FindSubmatch(contents); len(match) > 1 {
+			return string(match[1])
+		}
+	}
+	return ""
 }
 
 func loadConfig() (provisionerConfig, error) {

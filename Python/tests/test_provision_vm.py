@@ -10,6 +10,19 @@ import provision_vm
 
 
 class ProvisionVMTests(unittest.TestCase):
+    def test_read_vm_mac(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.vmx"
+            for contents, expected in (
+                ('ethernet0.generatedAddress = "00:0c:29:12:34:56"\n', "00:0c:29:12:34:56"),
+                ('ethernet0.address = "00:50:56:12:34:56"\n', "00:50:56:12:34:56"),
+                ('ethernet0.generatedAddress = "invalid"\n', None),
+                ('displayName = "sample"\n', None),
+            ):
+                with self.subTest(contents=contents):
+                    path.write_text(contents, encoding="utf-8")
+                    self.assertEqual(provision_vm.read_vm_mac(path), expected)
+
     def test_default_vm_name_for_ubuntu_server_iso(self) -> None:
         self.assertEqual(
             provision_vm.default_vm_name(Path("ubuntu-24.04.5-live-server-amd64.iso")),

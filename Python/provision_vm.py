@@ -131,6 +131,19 @@ def memory_gb_to_mb(memory_gb: int) -> int:
     return memory_gb * 1024
 
 
+def read_vm_mac(vmx_path: Path) -> str | None:
+    """Read the first adapter's assigned MAC from the VM configuration."""
+    contents = vmx_path.read_text(encoding="utf-8-sig")
+    for key in ("ethernet0.address", "ethernet0.generatedAddress"):
+        match = re.search(
+            rf'^\s*{re.escape(key)}\s*=\s*"([0-9a-f]{{2}}(?::[0-9a-f]{{2}}){{5}})"',
+            contents, re.IGNORECASE | re.MULTILINE,
+        )
+        if match:
+            return match.group(1)
+    return None
+
+
 def build_vmx(vm_name: str, memory_mb: int, disk_name: str, iso_path: Path) -> str:
     values = [
         (".encoding", "UTF-8"),
@@ -217,6 +230,11 @@ def main() -> int:
 
         vmx_path = create_vm(vm_name, memory_mb, disk_gb, iso_path, config.vm_directory, disk_tool, vmrun)
         print(f"VM created and started. Configuration: {vmx_path}")
+        try:
+            mac = read_vm_mac(vmx_path)
+        except OSError:
+            mac = None
+        print(f"MAC address: {mac or 'Unavailable in VM configuration'}")
         return 0
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Error: {error}", file=sys.stderr)
