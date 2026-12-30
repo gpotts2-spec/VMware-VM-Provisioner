@@ -22,6 +22,8 @@ Both implementations should accept the same inputs and produce equivalent result
 
 ## Optional utilities
 
+See the [local inventory guide](docs/INVENTORY.md) for the Python and Go CRUD modules.
+
 The provisioning scripts print the first adapter's MAC when it is recorded in the VM's `.vmx` file. VMware may write it after the script finishes.
 
 To read it later, run `python .\Python\show_vm_mac.py "D:\VMimages\YourVM"` from the project root. The folder must contain exactly one `.vmx` file. This utility only reads the file.
